@@ -1,0 +1,10 @@
+{
+  "name": "ehazone-gateway",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "EHAzone gateway agent for WireGuard peer management",
+  "main": "index.js",
+  "dependencies": {
+    "axios": "^1.6.0"
+  }
+}

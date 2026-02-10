@@ -1,0 +1,54 @@
+{
+  "name": "ehazone-server",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "EHAzone Control Plane - Production-Grade Zero Trust VPN Backend",
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "node --loader ts-node/esm src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "node --loader ts-node/esm prisma/seed.ts",
+    "db:studio": "prisma studio",
+    "test": "vitest",
+    "test:coverage": "vitest --coverage",
+    "lint": "eslint src --ext .ts"
+  },
+  "keywords": [
+    "zero-trust",
+    "vpn",
+    "wireguard",
+    "security"
+  ],
+  "author": "EHA",
+  "license": "PROPRIETARY",
+  "dependencies": {
+    "@prisma/client": "^6.1.0",
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "express-async-errors": "^3.1.1",
+    "helmet": "^7.1.0",
+    "jsonwebtoken": "^8.5.1",
+    "pino": "^9.5.0",
+    "pino-http": "^10.3.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/jsonwebtoken": "^9.0.7",
+    "@types/node": "^22.14.0",
+    "@types/supertest": "^6.0.2",
+    "eslint": "^8.57.0",
+    "prisma": "^6.1.0",
+    "supertest": "^6.3.4",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.8.2",
+    "vitest": "^4.0.18"
+  }
+}

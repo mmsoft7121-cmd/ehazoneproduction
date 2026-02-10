@@ -1,0 +1,244 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// CORE ENTITIES
+// ============================================================================
+
+enum UserRole {
+  ADMIN
+  USER
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum GatewayStatus {
+  ONLINE
+  OFFLINE
+  DEGRADED
+}
+
+enum PolicyEffect {
+  ALLOW
+  DENY
+}
+
+enum DeviceStatus {
+  ACTIVE
+  REVOKED
+}
+
+// ============================================================================
+// USERS (Actors)
+// ============================================================================
+
+model User {
+  id              String    @id @default(cuid())
+  email           String    @unique
+  name            String
+  passwordHash    String
+  role            UserRole  @default(USER)
+  status          UserStatus @default(ACTIVE)
+  lastLoginAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  sessions        Session[]
+  devices         Device[]
+  auditLogs       AuditLog[]
+
+  @@map("users")
+}
+
+// ============================================================================
+// SESSIONS & TOKENS
+// ============================================================================
+
+model Session {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshToken    String    @unique
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+// ============================================================================
+// INFRASTRUCTURE
+// ============================================================================
+
+model Site {
+  id              String    @id @default(cuid())
+  name            String
+  description     String?
+  vpnCidr         String    // e.g., "100.64.10.0/24"
+  dnsServers      String[]  @default([])
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  gateways        Gateway[]
+  resources       Resource[]
+  policies        Policy[]
+  devices         Device[]
+
+  @@unique([name])
+  @@map("sites")
+}
+
+model Gateway {
+  id              String    @id @default(cuid())
+  siteId          String
+  site            Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  name            String
+  publicKey       String    @unique
+  privateKey      String?   // Stored only on server initially, then deleted
+  endpoint        String    // "vpn.example.com:51820"
+  listenPort      Int       @default(51820)
+  status          GatewayStatus @default(OFFLINE)
+  lastHeartbeatAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  devices         Device[]
+  auditLogs       AuditLog[]
+
+  @@unique([siteId, name])
+  @@index([siteId])
+  @@map("gateways")
+}
+
+// ============================================================================
+// DEVICES (Client VPN Connections)
+// ============================================================================
+
+model Device {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  siteId          String
+  site            Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  gatewayId       String?
+  gateway         Gateway?  @relation(fields: [gatewayId], references: [id], onDelete: SetNull)
+  
+  name            String
+  publicKey       String    @unique
+  vpnIp           String    @unique    // e.g., "100.64.10.2"
+  status          DeviceStatus @default(ACTIVE)
+  lastSeenAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  auditLogs       AuditLog[]
+
+  @@unique([userId, siteId, name])
+  @@index([userId])
+  @@index([siteId])
+  @@index([gatewayId])
+  @@map("devices")
+}
+
+// ============================================================================
+// RESOURCES (Internal Network Resources)
+// ============================================================================
+
+model Resource {
+  id              String    @id @default(cuid())
+  siteId          String
+  site            Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  
+  name            String
+  description     String?
+  address         String    // CIDR notation: "10.10.0.0/16"
+  resourceType    String    @default("network")  // "network", "service", "database"
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  policies        Policy[]
+
+  @@unique([siteId, name])
+  @@index([siteId])
+  @@map("resources")
+}
+
+// ============================================================================
+// POLICIES (Access Control)
+// ============================================================================
+
+model Policy {
+  id              String    @id @default(cuid())
+  siteId          String
+  site            Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  
+  name            String
+  description     String?
+  effect          PolicyEffect @default(ALLOW)
+  
+  // Subject (who)
+  userEmails      String[]  @default([])  // Email list for simplicity; can be expanded to group support
+  
+  // Resource (what)
+  resourceIds     String[]
+  resources       Resource[] @relation("PolicyResources")
+  
+  priority        Int       @default(100)
+  enabled         Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([siteId, name])
+  @@index([siteId])
+  @@map("policies")
+}
+
+model PolicyResource {
+  policyId        String
+  policy          Policy    @relation("PolicyResources", fields: [policyId], references: [id], onDelete: Cascade)
+  resourceId      String
+  resource        Resource  @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@id([policyId, resourceId])
+  @@map("policy_resources")
+}
+
+// ============================================================================
+// AUDIT & LOGGING
+// ============================================================================
+
+model AuditLog {
+  id              String    @id @default(cuid())
+  action          String    // "USER_LOGIN", "DEVICE_REGISTERED", "POLICY_UPDATED", etc.
+  actor           String?   // User email or system
+  userId          String?
+  user            User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  gatewayId       String?
+  gateway         Gateway?  @relation(fields: [gatewayId], references: [id], onDelete: SetNull)
+  deviceId        String?
+  device          Device?   @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  
+  metadata        Json?     // Additional context (IP, user agent, etc.)
+  severity        String    @default("INFO")  // "INFO", "WARNING", "ERROR", "CRITICAL"
+  createdAt       DateTime  @default(now())
+
+  @@index([userId])
+  @@index([gatewayId])
+  @@index([deviceId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}

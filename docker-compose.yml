@@ -1,0 +1,54 @@
+services:
+  postgres:
+    image: postgres:15
+    restart: always
+    environment:
+      POSTGRES_USER: ehazone
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: ehazone
+    volumes:
+      - ./server/data/postgres:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: on-failure
+    env_file:
+      - ./server/.env
+    depends_on:
+      - postgres
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./server:/usr/src/app:cached
+    command: ["/bin/sh","/usr/src/app/entrypoint.sh"]
+
+  agent:
+    build:
+      context: ./agent
+      dockerfile: Dockerfile
+    restart: on-failure
+    env_file:
+      - ./agent/.env
+    depends_on:
+      - server
+    # run in foreground so logs appear
+    command: ["node","index.js"]
+
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    restart: on-failure
+    env_file:
+      - ./gateway/.env
+    depends_on:
+      - server
+    command: ["node","index.js"]
+
+networks:
+  default:
+    driver: bridge

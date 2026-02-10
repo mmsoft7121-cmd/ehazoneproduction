@@ -1,0 +1,32 @@
+### Multi-stage production Dockerfile for EHAzone server
+FROM node:18-bullseye as builder
+WORKDIR /usr/src/app
+
+# Install dev dependencies and build
+COPY package.json package-lock.json* ./
+# Use `npm install` in the builder to allow builds without a lockfile present
+RUN npm install
+COPY . .
+RUN npm run build
+
+### Production image
+FROM node:18-bullseye-slim
+WORKDIR /usr/src/app
+
+ENV NODE_ENV=production
+
+# Create non-root user
+RUN useradd --system --create-home --shell /bin/false appuser || true
+
+# Copy package metadata and production deps from builder
+COPY --from=builder /usr/src/app/package.json ./
+COPY --from=builder /usr/src/app/package-lock.json ./ || true
+COPY --from=builder /usr/src/app/node_modules ./node_modules
+COPY --from=builder /usr/src/app/dist ./dist
+
+RUN chown -R appuser:appuser /usr/src/app
+USER appuser
+
+EXPOSE 4000
+
+CMD ["node","dist/server.js"]

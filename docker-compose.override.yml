@@ -1,0 +1,12 @@
+services:
+  server:
+    command: npm run dev
+    environment:
+      - NODE_ENV=development
+    volumes:
+      - ./server:/usr/src/app:cached
+      - /usr/src/app/node_modules
+    ports:
+      - "4000:4000"
+    depends_on:
+      - postgres
