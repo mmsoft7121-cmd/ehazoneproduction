@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { password } from './src/utils/auth.js';
+import { password } from '../src/utils/auth.ts';
 
 const prisma = new PrismaClient();
 
@@ -9,7 +9,6 @@ async function main() {
   // Clear existing data
   console.log('Clearing existing data...');
   await prisma.device.deleteMany({});
-  await prisma.policyResource.deleteMany({});
   await prisma.policy.deleteMany({});
   await prisma.resource.deleteMany({});
   await prisma.gateway.deleteMany({});

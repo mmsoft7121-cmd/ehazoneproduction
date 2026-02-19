@@ -1,7 +1,8 @@
 import { PrismaClient } from '@prisma/client';
-import { NotFoundError, ConflictError } from '../types.js';
-import { ipUtils, wireguardUtils } from '../utils/wireguard.js';
+import { NotFoundError, ConflictError, UnauthorizedError, AppError } from '../types.js';
+import { ipUtils } from '../utils/wireguard.js';
 import { logger } from '../logger.js';
+import { configEvents } from '../realtime/configEvents.js';
 
 export class DeviceService {
   constructor(private prisma: PrismaClient) {}
@@ -44,6 +45,11 @@ export class DeviceService {
     });
 
     logger.info({ userId, siteId, deviceId: device.id }, 'Device registered');
+    configEvents.publish({
+      siteId: device.siteId,
+      reason: 'device_registered',
+      at: new Date().toISOString(),
+    });
 
     return {
       id: device.id,
@@ -69,7 +75,7 @@ export class DeviceService {
 
     // Verify ownership
     if (device.userId !== userId) {
-      throw new Error('Unauthorized');
+      throw new UnauthorizedError('You do not have access to this device');
     }
 
     // Get gateway for the site
@@ -80,7 +86,7 @@ export class DeviceService {
       });
 
       if (!gateway) {
-        throw new Error('No gateway available for this site');
+        throw new AppError('No gateway available for this site', 503, 'SERVICE_UNAVAILABLE');
       }
     }
 
@@ -118,7 +124,8 @@ export class DeviceService {
       return [];
     }
 
-    // Find policies that apply to this user at this site
+    // Find policies that apply to this user at this site.
+    // Policies are evaluated deterministically by priority and creation time.
     const policies = await this.prisma.policy.findMany({
       where: {
         siteId: device.siteId,
@@ -126,22 +133,31 @@ export class DeviceService {
           hasSome: [user.email],
         },
         enabled: true,
-        effect: 'ALLOW',
       },
       include: {
         resources: true,
       },
+      orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }],
     });
 
-    // Collect all allowed resources
-    const resources = new Map<string, any>();
-    policies.forEach((policy) => {
-      policy.resources.forEach((resource) => {
-        resources.set(resource.id, resource);
-      });
-    });
+    const denied = new Set<string>();
+    const allowed = new Map<string, any>();
 
-    return Array.from(resources.values());
+    for (const policy of policies) {
+      for (const resource of policy.resources) {
+        if (policy.effect === 'DENY') {
+          denied.add(resource.id);
+          allowed.delete(resource.id);
+          continue;
+        }
+
+        if (!denied.has(resource.id)) {
+          allowed.set(resource.id, resource);
+        }
+      }
+    }
+
+    return Array.from(allowed.values());
   }
 
   /**
@@ -168,7 +184,7 @@ export class DeviceService {
     }
 
     if (device.userId !== userId) {
-      throw new Error('Unauthorized');
+      throw new UnauthorizedError('You do not have access to this device');
     }
 
     const updated = await this.prisma.device.update({
@@ -177,6 +193,11 @@ export class DeviceService {
     });
 
     logger.info({ deviceId, userId }, 'Device revoked');
+    configEvents.publish({
+      siteId: device.siteId,
+      reason: 'device_revoked',
+      at: new Date().toISOString(),
+    });
 
     return updated;
   }

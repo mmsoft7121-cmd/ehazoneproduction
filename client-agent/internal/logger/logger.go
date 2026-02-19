@@ -59,7 +59,7 @@ func (l *Logger) send(level, event string, fields map[string]any, err error) {
 	os.Stderr.Write(append(data, '\n'))
 
 	go func() {
-		req, e := http.NewRequest(http.MethodPost, l.baseURL+"/agent/logs", bytes.NewReader(data))
+		req, e := http.NewRequest(http.MethodPost, l.baseURL+"/api/agent/logs", bytes.NewReader(data))
 		if e != nil {
 			return
 		}
@@ -67,4 +67,3 @@ func (l *Logger) send(level, event string, fields map[string]any, err error) {
 		_, _ = l.http.Do(req)
 	}()
 }
-

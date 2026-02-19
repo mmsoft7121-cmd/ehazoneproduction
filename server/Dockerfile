@@ -13,7 +13,7 @@ COPY . .
 RUN chmod +x ./entrypoint.sh
 
 # Build TypeScript
-RUN npm run build || true
+RUN npm run build
 
 EXPOSE 4000
 

@@ -9,12 +9,13 @@ interface Config {
   databaseUrl: string;
   jwtSecret: string;
   jwtRefreshSecret: string;
+  gatewayApiToken: string;
+  gatewayJwtSecret: string;
+  bootstrapToken: string;
   jwtExpiresIn: number;
   jwtRefreshExpiresIn: number;
   logLevel: string;
   corsOrigin: string;
-  adminEmail: string;
-  adminPassword: string;
 }
 
 const getConfig = (): Config => {
@@ -24,12 +25,16 @@ const getConfig = (): Config => {
   const databaseUrl = process.env.DATABASE_URL;
   const jwtSecret = process.env.JWT_SECRET;
   const jwtRefreshSecret = process.env.JWT_REFRESH_SECRET;
+  const gatewayApiToken =
+    process.env.GATEWAY_API_TOKEN || (env === 'production' ? undefined : 'dev-gateway-token');
+  const gatewayJwtSecret =
+    process.env.GATEWAY_JWT_SECRET || (env === 'production' ? undefined : 'dev-gateway-jwt-secret');
+  const bootstrapToken =
+    process.env.BOOTSTRAP_TOKEN || (env === 'production' ? undefined : 'dev-bootstrap-token');
   const jwtExpiresIn = parseInt(process.env.JWT_EXPIRES_IN || '3600', 10);
   const jwtRefreshExpiresIn = parseInt(process.env.JWT_REFRESH_EXPIRES_IN || '604800', 10);
   const logLevel = process.env.LOG_LEVEL || 'info';
   const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:3000';
-  const adminEmail = process.env.ADMIN_EMAIL || 'admin@eha.local';
-  const adminPassword = process.env.ADMIN_PASSWORD || 'changeme';
 
   // Validate required env vars
   if (!databaseUrl) {
@@ -44,6 +49,26 @@ const getConfig = (): Config => {
     throw new Error('JWT_REFRESH_SECRET environment variable is required');
   }
 
+  if (!gatewayApiToken) {
+    throw new Error('GATEWAY_API_TOKEN environment variable is required');
+  }
+  if (!bootstrapToken) {
+    throw new Error('BOOTSTRAP_TOKEN environment variable is required');
+  }
+  if (!gatewayJwtSecret) {
+    throw new Error('GATEWAY_JWT_SECRET environment variable is required');
+  }
+
+  if (env === 'production') {
+    if (databaseUrl.startsWith('file:')) {
+      throw new Error('Production requires a PostgreSQL DATABASE_URL');
+    }
+
+    if (corsOrigin.includes('localhost')) {
+      throw new Error('CORS_ORIGIN must not use localhost in production');
+    }
+  }
+
   return {
     env,
     port,
@@ -51,12 +76,13 @@ const getConfig = (): Config => {
     databaseUrl,
     jwtSecret,
     jwtRefreshSecret,
+    gatewayApiToken,
+    gatewayJwtSecret,
+    bootstrapToken,
     jwtExpiresIn,
     jwtRefreshExpiresIn,
     logLevel,
     corsOrigin,
-    adminEmail,
-    adminPassword,
   };
 };
 

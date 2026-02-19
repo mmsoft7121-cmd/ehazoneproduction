@@ -194,7 +194,7 @@ model Policy {
   
   // Resource (what)
   resourceIds     String[]
-  resources       Resource[] @relation("PolicyResources")
+  resources       Resource[]
   
   priority        Int       @default(100)
   enabled         Boolean   @default(true)
@@ -206,15 +206,6 @@ model Policy {
   @@map("policies")
 }
 
-model PolicyResource {
-  policyId        String
-  policy          Policy    @relation("PolicyResources", fields: [policyId], references: [id], onDelete: Cascade)
-  resourceId      String
-  resource        Resource  @relation(fields: [resourceId], references: [id], onDelete: Cascade)
-
-  @@id([policyId, resourceId])
-  @@map("policy_resources")
-}
 
 // ============================================================================
 // AUDIT & LOGGING

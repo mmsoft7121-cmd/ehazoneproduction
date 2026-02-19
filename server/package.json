@@ -13,6 +13,13 @@
     "db:seed": "node --loader ts-node/esm prisma/seed.ts",
     "db:studio": "prisma studio",
     "test": "vitest",
+    "test:run": "vitest --run",
+    "test:prepare-db": "prisma migrate deploy",
+    "test:ci": "npm run test:prepare-db && npm run test:run",
+    "test:db:up": "docker compose -f ../docker-compose.test.yml up -d test-postgres",
+    "test:db:down": "docker compose -f ../docker-compose.test.yml down -v",
+    "test:db:logs": "docker compose -f ../docker-compose.test.yml logs -f test-postgres",
+    "test:docker": "npm run test:db:up && npm run test:ci",
     "test:coverage": "vitest --coverage",
     "lint": "eslint src --ext .ts"
   },
@@ -32,7 +39,8 @@
     "express": "^4.19.2",
     "express-async-errors": "^3.1.1",
     "helmet": "^7.1.0",
-    "jsonwebtoken": "^8.5.1",
+    "jose": "^5.10.0",
+    "jsonwebtoken": "^9.0.3",
     "pino": "^9.5.0",
     "pino-http": "^10.3.0",
     "zod": "^3.23.8"

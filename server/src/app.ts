@@ -9,9 +9,17 @@ import { ErrorHandler } from './middleware/errorHandler.js';
 import { createAuthRoutes } from './routes/auth.js';
 import { createDeviceRoutes } from './routes/devices.js';
 import { createGatewayRoutes } from './routes/gateways.js';
+import { createBootstrapRoutes } from './routes/bootstrap.js';
+import { createSiteRoutes } from './routes/sites.js';
+import { createResourceRoutes } from './routes/resources.js';
+import { createPolicyRoutes } from './routes/policies.js';
+import { createAgentRoutes } from './routes/agent.js';
 import { UserService } from './services/UserService.js';
 import { DeviceService } from './services/DeviceService.js';
 import { GatewayService } from './services/GatewayService.js';
+import { SiteService } from './services/SiteService.js';
+import { ResourceService } from './services/ResourceService.js';
+import { PolicyService } from './services/PolicyService.js';
 
 export const createApp = (prisma: PrismaClient) => {
   const app = express();
@@ -31,7 +39,7 @@ export const createApp = (prisma: PrismaClient) => {
   // ============================================================================
   // REQUEST LOGGING
   // ============================================================================
-  app.use((req: Request, res: Response, next) => {
+  app.use((req: Request, _res: Response, next) => {
     logger.info(
       {
         method: req.method,
@@ -46,7 +54,7 @@ export const createApp = (prisma: PrismaClient) => {
   // ============================================================================
   // HEALTH CHECK
   // ============================================================================
-  app.get('/health', (req: Request, res: Response) => {
+  app.get('/health', (_req: Request, res: Response) => {
     res.json({
       status: 'ok',
       timestamp: new Date().toISOString(),
@@ -60,18 +68,26 @@ export const createApp = (prisma: PrismaClient) => {
   const userService = new UserService(prisma);
   const deviceService = new DeviceService(prisma);
   const gatewayService = new GatewayService(prisma);
+  const siteService = new SiteService(prisma);
+  const resourceService = new ResourceService(prisma);
+  const policyService = new PolicyService(prisma);
 
   // ============================================================================
   // ROUTES
   // ============================================================================
   app.use('/api/auth', createAuthRoutes(userService));
+  app.use('/api/bootstrap', createBootstrapRoutes(userService));
+  app.use('/api/sites', createSiteRoutes(siteService));
+  app.use('/api/resources', createResourceRoutes(resourceService));
+  app.use('/api/policies', createPolicyRoutes(policyService));
   app.use('/api/devices', createDeviceRoutes(deviceService));
   app.use('/api/gateways', createGatewayRoutes(gatewayService));
+  app.use('/api/agent', createAgentRoutes(deviceService));
 
   // ============================================================================
   // NOT FOUND HANDLER
   // ============================================================================
-  app.use((req: Request, res: Response) => {
+  app.use((_req: Request, res: Response) => {
     res.status(404).json({
       success: false,
       error: 'Endpoint not found',

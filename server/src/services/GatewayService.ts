@@ -1,7 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { NotFoundError, ConflictError } from '../types.js';
-import { wireguardUtils } from '../utils/wireguard.js';
 import { logger } from '../logger.js';
+import { configEvents } from '../realtime/configEvents.js';
 
 export class GatewayService {
   constructor(private prisma: PrismaClient) {}
@@ -62,6 +62,12 @@ export class GatewayService {
     });
 
     logger.info({ siteId, gatewayId: gateway.id, name }, 'Gateway registered');
+    configEvents.publish({
+      gatewayId: gateway.id,
+      siteId: gateway.siteId,
+      reason: 'gateway_registered',
+      at: new Date().toISOString(),
+    });
 
     return {
       id: gateway.id,
@@ -86,6 +92,12 @@ export class GatewayService {
     });
 
     logger.info({ gatewayId }, 'Gateway updated');
+    configEvents.publish({
+      gatewayId: gateway.id,
+      siteId: gateway.siteId,
+      reason: 'gateway_updated',
+      at: new Date().toISOString(),
+    });
 
     return {
       id: gateway.id,
@@ -153,6 +165,12 @@ export class GatewayService {
     });
 
     logger.debug({ gatewayId, status }, 'Gateway heartbeat updated');
+    configEvents.publish({
+      gatewayId: gateway.id,
+      siteId: gateway.siteId,
+      reason: 'gateway_heartbeat',
+      at: new Date().toISOString(),
+    });
 
     return gateway;
   }

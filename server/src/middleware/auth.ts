@@ -1,17 +1,20 @@
 import { Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
-import { UnauthorizedError, JwtPayload } from '../types.js';
+import { UnauthorizedError, JwtPayload, GatewayJwtPayload } from '../types.js';
+import { tokens } from '../utils/auth.js';
 
 declare global {
   namespace Express {
     interface Request {
       user?: JwtPayload;
+      gateway?: GatewayJwtPayload;
     }
   }
 }
 
-export const authMiddleware = (req: Request, res: Response, next: NextFunction) => {
+export const authMiddleware = (req: Request, _res: Response, next: NextFunction) => {
   const token = extractToken(req);
 
   if (!token) {
@@ -22,12 +25,12 @@ export const authMiddleware = (req: Request, res: Response, next: NextFunction) 
     const payload = jwt.verify(token, config.jwtSecret) as JwtPayload;
     req.user = payload;
     next();
-  } catch (err) {
+  } catch {
     throw new UnauthorizedError('Invalid or expired token');
   }
 };
 
-export const optionalAuthMiddleware = (req: Request, res: Response, next: NextFunction) => {
+export const optionalAuthMiddleware = (req: Request, _res: Response, next: NextFunction) => {
   const token = extractToken(req);
 
   if (token) {
@@ -42,11 +45,47 @@ export const optionalAuthMiddleware = (req: Request, res: Response, next: NextFu
   next();
 };
 
-export const adminOnlyMiddleware = (req: Request, res: Response, next: NextFunction) => {
+export const adminOnlyMiddleware = (req: Request, _res: Response, next: NextFunction) => {
   if (!req.user || req.user.role !== 'ADMIN') {
     throw new UnauthorizedError('Admin access required');
   }
   next();
+};
+
+export const gatewayProvisioningMiddleware = (req: Request, _res: Response, next: NextFunction) => {
+  const token = req.header('x-gateway-token');
+
+  if (!token) {
+    throw new UnauthorizedError('Missing gateway token');
+  }
+
+  const expected = Buffer.from(config.gatewayApiToken);
+  const supplied = Buffer.from(token);
+
+  if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
+    throw new UnauthorizedError('Invalid gateway token');
+  }
+
+  next();
+};
+
+export const gatewayAuthMiddleware = (req: Request, _res: Response, next: NextFunction) => {
+  const token = extractToken(req);
+
+  if (!token) {
+    throw new UnauthorizedError('Missing gateway bearer token');
+  }
+
+  try {
+    const payload = tokens.verifyGatewayToken(token);
+    if (payload.type !== 'gateway') {
+      throw new UnauthorizedError('Invalid gateway token type');
+    }
+    req.gateway = payload;
+    next();
+  } catch {
+    throw new UnauthorizedError('Invalid or expired gateway token');
+  }
 };
 
 function extractToken(req: Request): string | null {

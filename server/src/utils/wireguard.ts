@@ -86,7 +86,7 @@ export const wireguardUtils = {
     vpnCidr: string;
     peers: WireGuardPeer[];
   }): string {
-    const { gatewayPublicKey, listenPort, vpnCidr, peers } = config;
+    const { listenPort, vpnCidr, peers } = config;
     const [network] = vpnCidr.split('/');
 
     let wgConfig = `# WireGuard Gateway Configuration

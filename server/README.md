@@ -177,11 +177,56 @@ See `prisma/schema.prisma` for complete schema with:
 # Run all tests
 npm test
 
+# Run tests once (CI-style)
+npm run test:run
+
 # Run with coverage
 npm test:coverage
 
 # Watch mode
 npm test -- --watch
+```
+
+### Integration Test Database Setup
+
+Tests require PostgreSQL. Configure a dedicated test profile:
+
+```bash
+cp .env.test.example .env.test
+```
+
+Start a local test database:
+
+```bash
+docker run --name ehazone-test-db \
+  -e POSTGRES_USER=ehazone \
+  -e POSTGRES_PASSWORD=ehazone \
+  -e POSTGRES_DB=ehazone_test \
+  -p 5432:5432 \
+  -d postgres:15-alpine
+```
+
+Prepare schema and run test suite:
+
+```bash
+npm run test:prepare-db
+npm run test:run
+```
+
+Use Docker Compose for test DB lifecycle:
+
+```bash
+# Start test PostgreSQL
+npm run test:db:up
+
+# Run migrations + tests
+npm run test:ci
+
+# Or do both in one command
+npm run test:docker
+
+# Tear down test DB (including volume)
+npm run test:db:down
 ```
 
 ## 🛠️ Development

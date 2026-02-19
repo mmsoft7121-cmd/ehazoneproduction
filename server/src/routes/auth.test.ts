@@ -1,14 +1,15 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import { PrismaClient } from '@prisma/client';
-import { createApp } from '../src/app';
-import { password } from '../src/utils/auth';
+import { createApp } from '../app';
+import { password } from '../utils/auth';
 
 const prisma = new PrismaClient();
 let app: any;
 let testUser: any;
 let testAdmin: any;
 let authTokens: any;
+let lockoutUser: any;
 
 describe('Authentication API', () => {
   beforeAll(async () => {
@@ -34,6 +35,17 @@ describe('Authentication API', () => {
         email: 'test-user@eha.local',
         name: 'Test User',
         passwordHash: userHashedPassword,
+        role: 'USER',
+        status: 'ACTIVE',
+      },
+    });
+
+    const lockoutPassword = await password.hash('lockout-password');
+    lockoutUser = await prisma.user.create({
+      data: {
+        email: 'lockout-user@eha.local',
+        name: 'Lockout User',
+        passwordHash: lockoutPassword,
         role: 'USER',
         status: 'ACTIVE',
       },
@@ -81,6 +93,24 @@ describe('Authentication API', () => {
 
       expect(res.status).toBe(401);
       expect(res.body.success).toBe(false);
+    });
+
+    it('should rate-limit repeated failed login attempts', async () => {
+      for (let i = 0; i < 10; i += 1) {
+        const res = await request(app).post('/api/auth/login').send({
+          email: lockoutUser.email,
+          password: `wrong-password-${i}`,
+        });
+        expect(res.status).toBe(401);
+      }
+
+      const blocked = await request(app).post('/api/auth/login').send({
+        email: lockoutUser.email,
+        password: 'lockout-password',
+      });
+
+      expect(blocked.status).toBe(429);
+      expect(blocked.body.code).toBe('RATE_LIMITED');
     });
   });
 

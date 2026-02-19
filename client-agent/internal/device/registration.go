@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
+	"net/http"
 
 	"client-agent/internal/logger"
 )
@@ -25,6 +26,7 @@ type KeyPair struct {
 type DeviceInfo struct {
 	ID     string `json:"id"`
 	SiteID string `json:"siteId"`
+	VpnIP  string `json:"vpnIp"`
 }
 
 // Client manages device keypair and registration lifecycle.
@@ -120,17 +122,18 @@ func generateWireGuardKeyPair(ctx context.Context) (string, string, error) {
 type RegisterDeviceRequest struct {
 	PublicKey string `json:"publicKey"`
 	SiteID    string `json:"siteId,omitempty"`
+	Name      string `json:"name,omitempty"`
 }
 
 // RegisterDevice registers the device with the control plane.
-func (c *Client) RegisterDevice(ctx context.Context, jwtToken, publicKey, siteID string) (*DeviceInfo, error) {
-	payload := RegisterDeviceRequest{PublicKey: publicKey, SiteID: siteID}
+func (c *Client) RegisterDevice(ctx context.Context, jwtToken, publicKey, siteID, name string) (*DeviceInfo, error) {
+	payload := RegisterDeviceRequest{PublicKey: publicKey, SiteID: siteID, Name: name}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
 
-	req, err := httpRequestWithAuth(ctx, c.baseURL+"/devices/register", jwtToken, body)
+	req, err := httpRequestWithAuth(ctx, c.baseURL+"/api/devices/register", jwtToken, body)
 	if err != nil {
 		return nil, err
 	}
@@ -142,14 +145,18 @@ func (c *Client) RegisterDevice(ctx context.Context, jwtToken, publicKey, siteID
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusCreated {
 		return nil, fmt.Errorf("device register failed: %s", resp.Status)
 	}
 
-	var info DeviceInfo
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+	var wrapped struct {
+		Success bool       `json:"success"`
+		Data    DeviceInfo `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&wrapped); err != nil {
 		return nil, err
 	}
+	info := wrapped.Data
 
 	if err := c.saveLastDevice(info); err != nil {
 		c.log.Warn("device_cache_error", err)
@@ -203,4 +210,3 @@ func httpRequestWithAuth(ctx context.Context, url, jwtToken string, body []byte)
 	req.Header.Set("Authorization", "Bearer "+jwtToken)
 	return req, nil
 }
-

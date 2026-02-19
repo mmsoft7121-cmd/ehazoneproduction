@@ -42,7 +42,10 @@ type LoginRequest struct {
 
 // LoginResponse contains the JWT returned by the server.
 type LoginResponse struct {
-	Token string `json:"token"`
+	Success bool `json:"success"`
+	Data    struct {
+		AccessToken string `json:"accessToken"`
+	} `json:"data"`
 }
 
 // Login authenticates the user and securely stores the JWT using the OS keyring.
@@ -53,7 +56,7 @@ func (c *Client) Login(ctx context.Context, email, password string) (string, err
 		return "", err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/auth/login", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/auth/login", bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
@@ -73,16 +76,16 @@ func (c *Client) Login(ctx context.Context, email, password string) (string, err
 	if err := json.NewDecoder(resp.Body).Decode(&lr); err != nil {
 		return "", err
 	}
-	if lr.Token == "" {
+	if !lr.Success || lr.Data.AccessToken == "" {
 		return "", errors.New("auth: empty token returned")
 	}
 
-	if err := keyring.Set(tokenServiceName, email, lr.Token); err != nil {
+	if err := keyring.Set(tokenServiceName, email, lr.Data.AccessToken); err != nil {
 		c.log.Warn("token_store_error", err)
 	}
 
 	c.log.Info("login_success", map[string]any{"email": email})
-	return lr.Token, nil
+	return lr.Data.AccessToken, nil
 }
 
 // LoadToken loads a stored JWT for the given email, if present.
@@ -93,4 +96,3 @@ func (c *Client) LoadToken(email string) (string, error) {
 	}
 	return token, err
 }
-

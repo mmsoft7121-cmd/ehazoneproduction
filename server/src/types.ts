@@ -35,6 +35,13 @@ export interface AuthTokens {
   expiresIn: number;
 }
 
+export interface GatewayJwtPayload {
+  sub: string; // gateway id
+  type: 'gateway';
+  iat: number;
+  exp: number;
+}
+
 // ============================================================================
 // API Request/Response Bodies
 // ============================================================================

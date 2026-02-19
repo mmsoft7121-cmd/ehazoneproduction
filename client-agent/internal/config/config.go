@@ -1,22 +1,21 @@
 package config
 
 import (
-	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 
 	"client-agent/internal/logger"
 )
 
-// Client fetches and decrypts WireGuard configuration from the server.
+// Client fetches device configuration from the control plane.
 type Client struct {
 	baseURL string
 	log     *logger.Logger
@@ -34,18 +33,28 @@ func NewClient(baseURL string, log *logger.Logger) *Client {
 	}
 }
 
-// Response represents the config response from the server.
-// It supports both plaintext and encrypted payloads.
-type Response struct {
-	PlainConfig     string `json:"config,omitempty"`
-	EncryptedConfig string `json:"encrypted_config,omitempty"`
-	Nonce           string `json:"nonce,omitempty"`
+type serverDeviceConfig struct {
+	Device struct {
+		VpnIP string `json:"vpnIp"`
+	} `json:"device"`
+	Gateway struct {
+		Endpoint   string `json:"endpoint"`
+		ListenPort int    `json:"listenPort"`
+		PublicKey  string `json:"publicKey"`
+	} `json:"gateway"`
+	AllowedIPs []string `json:"allowedIps"`
+	DNSServers []string `json:"dnsServers"`
 }
 
-// FetchAndDecrypt retrieves and decrypts the WireGuard config for a device.
-// Encryption key management is deployment-specific and should be integrated here.
+// FetchAndDecrypt fetches config and renders a local WireGuard config.
+// Decryption is no longer needed because the current server returns structured config data.
 func (c *Client) FetchAndDecrypt(ctx context.Context, jwtToken, deviceID string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/agent/config?deviceId="+deviceID, nil)
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		c.baseURL+"/api/devices/config/"+deviceID,
+		nil,
+	)
 	if err != nil {
 		return "", err
 	}
@@ -61,71 +70,79 @@ func (c *Client) FetchAndDecrypt(ctx context.Context, jwtToken, deviceID string)
 		return "", errors.New("config: fetch failed with status " + resp.Status)
 	}
 
-	var cr Response
-	if err := json.NewDecoder(resp.Body).Decode(&cr); err != nil {
+	var wrapped struct {
+		Success bool             `json:"success"`
+		Data    serverDeviceConfig `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&wrapped); err != nil {
 		return "", err
 	}
-
-	if cr.PlainConfig != "" {
-		return cr.PlainConfig, nil
+	if !wrapped.Success {
+		return "", errors.New("config: server returned unsuccessful response")
 	}
 
-	if cr.EncryptedConfig == "" {
-		return "", errors.New("config: empty response")
-	}
-
-	key, err := c.loadEncryptionKey()
+	privateKey, err := loadLocalPrivateKey()
 	if err != nil {
 		return "", err
 	}
 
-	return decryptConfig(cr.EncryptedConfig, cr.Nonce, key)
+	return renderWireGuardConfig(privateKey, wrapped.Data), nil
 }
 
-// decryptConfig decrypts AES-GCM encoded configuration.
-func decryptConfig(encB64, nonceB64 string, key []byte) (string, error) {
-	ciphertext, err := base64.StdEncoding.DecodeString(encB64)
-	if err != nil {
-		return "", err
-	}
-	nonce, err := base64.StdEncoding.DecodeString(nonceB64)
-	if err != nil {
-		return "", err
+func renderWireGuardConfig(privateKey string, cfg serverDeviceConfig) string {
+	dns := "1.1.1.1, 8.8.8.8"
+	if len(cfg.DNSServers) > 0 {
+		dns = strings.Join(cfg.DNSServers, ", ")
 	}
 
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", err
+	allowed := "0.0.0.0/0"
+	if len(cfg.AllowedIPs) > 0 {
+		allowed = strings.Join(cfg.AllowedIPs, ", ")
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", err
+
+	endpoint := cfg.Gateway.Endpoint
+	if !strings.Contains(endpoint, ":") {
+		endpoint = fmt.Sprintf("%s:%d", endpoint, cfg.Gateway.ListenPort)
 	}
-	plain, err := gcm.Open(nil, nonce, ciphertext, nil)
-	if err != nil {
-		return "", err
-	}
-	return string(plain), nil
+
+	return fmt.Sprintf(`# EHAZone client config
+[Interface]
+PrivateKey = %s
+Address = %s/32
+DNS = %s
+
+[Peer]
+PublicKey = %s
+AllowedIPs = %s
+Endpoint = %s
+PersistentKeepalive = 25
+`, privateKey, cfg.Device.VpnIP, dns, cfg.Gateway.PublicKey, allowed, endpoint)
 }
 
-// loadEncryptionKey loads the local symmetric key for config decryption.
-// This is intentionally left deployment-specific as it depends on your server design.
-func (c *Client) loadEncryptionKey() ([]byte, error) {
-	// Example: read key from protected file for proof-of-concept.
-	// In production, store this in a secure keystore or derive it via a key exchange.
-	dir, err := os.UserConfigDir()
+func loadLocalPrivateKey() (string, error) {
+	dir, err := keyDir()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	path := filepath.Join(dir, "ehazone", "config.key")
+	path := filepath.Join(dir, "wg_private.key")
 	key, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	key = bytes.TrimSpace(key)
-	if len(key) != 32 {
-		return nil, errors.New("config: expected 32-byte AES key")
-	}
-	return key, nil
+	return strings.TrimSpace(string(key)), nil
 }
 
+func keyDir() (string, error) {
+	if runtime.GOOS == "windows" {
+		base := os.Getenv("ProgramData")
+		if base == "" {
+			base = `C:\ProgramData`
+		}
+		return filepath.Join(base, "EHAZone", "Agent"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".ehazone", "agent"), nil
+}

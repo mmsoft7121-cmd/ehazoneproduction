@@ -23,8 +23,8 @@ done
 
 echo "Postgres reachable, running migrations..."
 # Generate Prisma client and run migrations in deploy mode if available
-npx prisma generate || true
-npx prisma migrate deploy || true
+npx prisma generate
+npx prisma migrate deploy
 
 echo "Starting server"
 exec npm start

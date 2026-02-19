@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -13,7 +14,7 @@ import (
 	"net/url"
 	"os/exec"
 	"runtime"
-	"time"
+	"strings"
 )
 
 // providerInfo represents one provider from /auth/providers.
@@ -67,7 +68,8 @@ func (c *Client) LoginWithProvider(ctx context.Context, provider string) (string
 	}
 
 	codeCh := make(chan string, 1)
-	srv := &http.Server{
+	var srv *http.Server
+	srv = &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/callback" {
 				http.NotFound(w, r)
@@ -107,7 +109,7 @@ func (c *Client) LoginWithProvider(ctx context.Context, provider string) (string
 }
 
 func (c *Client) fetchProvider(id string) (*providerInfo, error) {
-	req, err := http.NewRequest(http.MethodGet, c.baseURL+"/auth/providers", nil)
+	req, err := http.NewRequest(http.MethodGet, c.baseURL+"/api/auth/providers", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -116,10 +118,14 @@ func (c *Client) fetchProvider(id string) (*providerInfo, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	var pr providersResponse
-	if err := json.NewDecoder(resp.Body).Decode(&pr); err != nil {
+	var wrapped struct {
+		Success bool              `json:"success"`
+		Data    providersResponse `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&wrapped); err != nil {
 		return nil, err
 	}
+	pr := wrapped.Data
 	for _, p := range pr.Providers {
 		if p.ID == id {
 			return &p, nil
@@ -232,7 +238,7 @@ func (c *Client) exchangeIdTokenForJWT(ctx context.Context, providerID, idToken 
 		"provider":  providerID,
 		"id_token":  idToken,
 	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/auth/exchange", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/auth/exchange", bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
@@ -245,15 +251,17 @@ func (c *Client) exchangeIdTokenForJWT(ctx context.Context, providerID, idToken 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("exchange id_token failed: %s", resp.Status)
 	}
-	var r struct {
-		Token string `json:"token"`
+	var wrapped struct {
+		Success bool `json:"success"`
+		Data    struct {
+			AccessToken string `json:"accessToken"`
+		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&wrapped); err != nil {
 		return "", err
 	}
-	if r.Token == "" {
+	if !wrapped.Success || wrapped.Data.AccessToken == "" {
 		return "", errors.New("empty jwt token")
 	}
-	return r.Token, nil
+	return wrapped.Data.AccessToken, nil
 }
-

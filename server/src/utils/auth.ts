@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import bcryptjs from 'bcryptjs';
 import { config } from '../config.js';
-import { JwtPayload, AuthTokens } from '../types.js';
+import { JwtPayload, AuthTokens, GatewayJwtPayload } from '../types.js';
 
 // ============================================================================
 // PASSWORD HASHING
@@ -62,5 +62,20 @@ export const tokens = {
 
   verifyRefreshToken(token: string): any {
     return jwt.verify(token, config.jwtRefreshSecret);
+  },
+
+  generateGatewayToken(gatewayId: string): string {
+    const payload: GatewayJwtPayload = {
+      sub: gatewayId,
+      type: 'gateway',
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + config.jwtRefreshExpiresIn,
+    };
+
+    return jwt.sign(payload, config.gatewayJwtSecret);
+  },
+
+  verifyGatewayToken(token: string): GatewayJwtPayload {
+    return jwt.verify(token, config.gatewayJwtSecret) as GatewayJwtPayload;
   },
 };

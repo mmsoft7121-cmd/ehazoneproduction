@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import { PrismaClient } from '@prisma/client';
-import { createApp } from '../src/app';
-import { password } from '../src/utils/auth';
+import { createApp } from '../app';
+import { password } from '../utils/auth';
 
 const prisma = new PrismaClient();
 let app: any;
@@ -10,9 +10,13 @@ let testUser: any;
 let testSite: any;
 let accessToken: string;
 let gatewayId: string;
+let gatewayAccessToken: string;
+const gatewayToken = 'test-gateway-token';
+const wgKey = (ch: string): string => `${ch.repeat(43)}=`;
 
 describe('Gateways API', () => {
   beforeAll(async () => {
+    process.env.GATEWAY_API_TOKEN = gatewayToken;
     app = createApp(prisma);
 
     // Create test user
@@ -53,56 +57,83 @@ describe('Gateways API', () => {
   });
 
   describe('POST /api/gateways/register', () => {
-    it('should register a new gateway', async () => {
+    it('should fail without gateway token', async () => {
       const res = await request(app).post('/api/gateways/register').send({
         siteId: testSite.id,
-        name: 'test-gateway',
-        publicKey: 'gateway-public-key-1',
+        name: 'unauthorized-gateway',
+        publicKey: wgKey('A'),
         endpoint: 'vpn.example.com:51820',
         listenPort: 51820,
       });
+
+      expect(res.status).toBe(401);
+      expect(res.body.success).toBe(false);
+    });
+
+    it('should register a new gateway', async () => {
+      const res = await request(app)
+        .post('/api/gateways/register')
+        .set('x-gateway-token', gatewayToken)
+        .send({
+          siteId: testSite.id,
+          name: 'test-gateway',
+          publicKey: wgKey('B'),
+          endpoint: 'vpn.example.com:51820',
+          listenPort: 51820,
+        });
 
       expect(res.status).toBe(201);
       expect(res.body.success).toBe(true);
       expect(res.body.data.id).toBeDefined();
-      expect(res.body.data.publicKey).toBe('gateway-public-key-1');
+      expect(res.body.data.publicKey).toBe(wgKey('B'));
+      expect(res.body.data.gatewayAccessToken).toBeDefined();
 
       gatewayId = res.body.data.id;
+      gatewayAccessToken = res.body.data.gatewayAccessToken;
     });
 
     it('should fail with invalid site ID', async () => {
-      const res = await request(app).post('/api/gateways/register').send({
-        siteId: 'invalid-site',
-        name: 'test-gateway',
-        publicKey: 'test-key',
-        endpoint: 'vpn.example.com:51820',
-        listenPort: 51820,
-      });
+      const res = await request(app)
+        .post('/api/gateways/register')
+        .set('x-gateway-token', gatewayToken)
+        .send({
+          siteId: 'invalid-site',
+          name: 'test-gateway',
+          publicKey: wgKey('C'),
+          endpoint: 'vpn.example.com:51820',
+          listenPort: 51820,
+        });
 
       expect(res.status).toBe(404);
       expect(res.body.success).toBe(false);
     });
 
     it('should not allow duplicate public keys', async () => {
-      const publicKey = 'unique-gw-key';
+      const publicKey = wgKey('D');
 
       // First registration
-      await request(app).post('/api/gateways/register').send({
-        siteId: testSite.id,
-        name: 'gateway-1',
-        publicKey,
-        endpoint: 'vpn1.example.com:51820',
-        listenPort: 51820,
-      });
+      await request(app)
+        .post('/api/gateways/register')
+        .set('x-gateway-token', gatewayToken)
+        .send({
+          siteId: testSite.id,
+          name: 'gateway-1',
+          publicKey,
+          endpoint: 'vpn1.example.com:51820',
+          listenPort: 51820,
+        });
 
       // Second with same key should fail
-      const res = await request(app).post('/api/gateways/register').send({
-        siteId: testSite.id,
-        name: 'gateway-2',
-        publicKey,
-        endpoint: 'vpn2.example.com:51820',
-        listenPort: 51820,
-      });
+      const res = await request(app)
+        .post('/api/gateways/register')
+        .set('x-gateway-token', gatewayToken)
+        .send({
+          siteId: testSite.id,
+          name: 'gateway-2',
+          publicKey,
+          endpoint: 'vpn2.example.com:51820',
+          listenPort: 51820,
+        });
 
       expect(res.status).toBe(409);
       expect(res.body.success).toBe(false);
@@ -111,13 +142,45 @@ describe('Gateways API', () => {
 
   describe('GET /api/gateways/config/:gatewayId', () => {
     it('should get gateway configuration', async () => {
-      const res = await request(app).get(`/api/gateways/config/${gatewayId}`);
+      const res = await request(app)
+        .get(`/api/gateways/config/${gatewayId}`)
+        .set('Authorization', `Bearer ${gatewayAccessToken}`);
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.data.gateway).toBeDefined();
       expect(res.body.data.peers).toBeDefined();
       expect(Array.isArray(res.body.data.peers)).toBe(true);
+    });
+
+    it('should reject token for a different gateway', async () => {
+      const secondSite = await prisma.site.create({
+        data: {
+          name: `Gateway Test Site 2 ${Date.now()}`,
+          vpnCidr: '100.64.60.0/24',
+        },
+      });
+
+      const secondGatewayRes = await request(app)
+        .post('/api/gateways/register')
+        .set('x-gateway-token', gatewayToken)
+        .send({
+          siteId: secondSite.id,
+          name: 'second-gateway',
+          publicKey: wgKey('E'),
+          endpoint: 'vpn2.example.com:51820',
+          listenPort: 51820,
+        });
+
+      const secondGatewayToken = secondGatewayRes.body.data.gatewayAccessToken;
+      expect(secondGatewayToken).toBeDefined();
+
+      const deniedRes = await request(app)
+        .get(`/api/gateways/config/${gatewayId}`)
+        .set('Authorization', `Bearer ${secondGatewayToken}`);
+
+      expect(deniedRes.status).toBe(401);
+      expect(deniedRes.body.success).toBe(false);
     });
 
     it('should include peers in configuration', async () => {
@@ -137,7 +200,7 @@ describe('Gateways API', () => {
           userId: user.id,
           siteId: testSite.id,
           name: 'test-device',
-          publicKey: 'device-key-for-gateway-test',
+          publicKey: wgKey('F'),
           vpnIp: '100.64.50.2',
           status: 'ACTIVE',
           gatewayId,
@@ -145,12 +208,14 @@ describe('Gateways API', () => {
       });
 
       // Get config
-      const res = await request(app).get(`/api/gateways/config/${gatewayId}`);
+      const res = await request(app)
+        .get(`/api/gateways/config/${gatewayId}`)
+        .set('Authorization', `Bearer ${gatewayAccessToken}`);
 
       expect(res.status).toBe(200);
       expect(res.body.data.peers.length).toBeGreaterThan(0);
       expect(res.body.data.peers[0].deviceId).toBeDefined();
-      expect(res.body.data.peers[0].publicKey).toBe('device-key-for-gateway-test');
+      expect(res.body.data.peers[0].publicKey).toBe(wgKey('F'));
     });
   });
 
@@ -158,6 +223,7 @@ describe('Gateways API', () => {
     it('should update gateway heartbeat', async () => {
       const res = await request(app)
         .post(`/api/gateways/${gatewayId}/heartbeat`)
+        .set('Authorization', `Bearer ${gatewayAccessToken}`)
         .send({
           status: 'ONLINE',
         });
@@ -171,6 +237,7 @@ describe('Gateways API', () => {
       for (const status of ['ONLINE', 'OFFLINE', 'DEGRADED']) {
         const res = await request(app)
           .post(`/api/gateways/${gatewayId}/heartbeat`)
+          .set('Authorization', `Bearer ${gatewayAccessToken}`)
           .send({ status });
 
         expect(res.status).toBe(200);

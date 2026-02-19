@@ -2,7 +2,7 @@ import axios from 'axios';
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import crypto from 'crypto';
 
 // ============================================================================
@@ -55,6 +55,13 @@ function debug(message, data = {}) {
   }
 }
 
+function runCommand(command, args = [], options = {}) {
+  return execFileSync(command, args, {
+    encoding: 'utf8',
+    ...options,
+  });
+}
+
 // ============================================================================
 // WIREGUARD KEY MANAGEMENT
 // ============================================================================
@@ -79,9 +86,9 @@ function getOrGenerateKeys() {
   info('Generating new WireGuard keys');
 
   try {
-    const privateKey = execSync('wg genkey', { encoding: 'utf8' }).trim();
-    const publicKey = execSync(`echo "${privateKey}" | wg pubkey`, {
-      encoding: 'utf8',
+    const privateKey = runCommand('wg', ['genkey']).trim();
+    const publicKey = runCommand('wg', ['pubkey'], {
+      input: `${privateKey}\n`,
     }).trim();
 
     fs.writeFileSync(PRIV_FILE, privateKey, { mode: 0o600 });
@@ -268,20 +275,19 @@ async function applyWireGuardConfig(configText) {
 
     // Check if interface already exists
     try {
-      execSync(`ip link show ${WG_IFACE}`, { stdio: 'pipe' });
+      runCommand('ip', ['link', 'show', WG_IFACE], { stdio: 'pipe' });
       // Interface exists, update it
       info('Updating WireGuard interface', { interface: WG_IFACE });
-      execSync(`wg set ${WG_IFACE} private-key <(wg show ${WG_IFACE} private-key)`, {
-        shell: '/bin/bash',
-      });
+      runCommand('wg-quick', ['down', WG_IFACE], { stdio: 'pipe' });
+      runCommand('wg-quick', ['up', WG_IFACE], { stdio: 'inherit' });
     } catch {
       // Interface doesn't exist, create it
       info('Creating WireGuard interface', { interface: WG_IFACE });
-      execSync(`wg-quick up ${WG_IFACE}`, { stdio: 'inherit' });
+      runCommand('wg-quick', ['up', WG_IFACE], { stdio: 'inherit' });
     }
 
     // Write to permanent location
-    execSync(`cp ${tempConfPath} ${confPath}`, { stdio: 'pipe' });
+    fs.copyFileSync(tempConfPath, confPath);
 
     info('WireGuard configuration applied', { interface: WG_IFACE });
   } catch (err) {
@@ -391,4 +397,3 @@ main().catch((err) => {
   error('Agent crashed', err);
   process.exit(1);
 });
-

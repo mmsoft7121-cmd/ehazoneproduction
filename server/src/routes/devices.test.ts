@@ -1,14 +1,17 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import { PrismaClient } from '@prisma/client';
-import { createApp } from '../src/app';
-import { password } from '../src/utils/auth';
+import { createApp } from '../app';
+import { password } from '../utils/auth';
 
 const prisma = new PrismaClient();
 let app: any;
 let testUser: any;
 let testSite: any;
+let testGateway: any;
 let accessToken: string;
+
+const wgKey = (ch: string): string => `${ch.repeat(43)}=`;
 
 describe('Devices API', () => {
   beforeAll(async () => {
@@ -35,6 +38,17 @@ describe('Devices API', () => {
       },
     });
 
+    testGateway = await prisma.gateway.create({
+      data: {
+        siteId: testSite.id,
+        name: 'devices-test-gateway',
+        publicKey: wgKey('G'),
+        endpoint: 'gw.devices.test:51820',
+        listenPort: 51820,
+        status: 'ONLINE',
+      },
+    });
+
     // Login to get token
     const loginRes = await request(app).post('/api/auth/login').send({
       email: 'device-test@eha.local',
@@ -46,6 +60,9 @@ describe('Devices API', () => {
 
   afterAll(async () => {
     await prisma.device.deleteMany({});
+    await prisma.policy.deleteMany({});
+    await prisma.resource.deleteMany({});
+    await prisma.gateway.deleteMany({});
     await prisma.site.deleteMany({});
     await prisma.user.deleteMany({});
     await prisma.$disconnect();
@@ -57,7 +74,7 @@ describe('Devices API', () => {
         .post('/api/devices/register')
         .set('Authorization', `Bearer ${accessToken}`)
         .send({
-          publicKey: 'test-public-key-1',
+          publicKey: wgKey('A'),
           siteId: testSite.id,
           name: 'test-device',
         });
@@ -71,7 +88,7 @@ describe('Devices API', () => {
 
     it('should fail without authentication', async () => {
       const res = await request(app).post('/api/devices/register').send({
-        publicKey: 'test-key',
+        publicKey: wgKey('B'),
         siteId: testSite.id,
       });
 
@@ -84,7 +101,7 @@ describe('Devices API', () => {
         .post('/api/devices/register')
         .set('Authorization', `Bearer ${accessToken}`)
         .send({
-          publicKey: 'test-key',
+          publicKey: wgKey('C'),
           siteId: 'invalid-site-id',
         });
 
@@ -93,7 +110,7 @@ describe('Devices API', () => {
     });
 
     it('should not allow duplicate public keys', async () => {
-      const publicKey = 'unique-test-key';
+      const publicKey = wgKey('D');
 
       // First registration
       await request(app)
@@ -145,7 +162,7 @@ describe('Devices API', () => {
         .post('/api/devices/register')
         .set('Authorization', `Bearer ${accessToken}`)
         .send({
-          publicKey: 'config-test-key',
+          publicKey: wgKey('E'),
           siteId: testSite.id,
         });
 
@@ -171,7 +188,7 @@ describe('Devices API', () => {
         .post('/api/devices/register')
         .set('Authorization', `Bearer ${accessToken}`)
         .send({
-          publicKey: 'revoke-test-key',
+          publicKey: wgKey('F'),
           siteId: testSite.id,
         });
 
@@ -185,6 +202,67 @@ describe('Devices API', () => {
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.data.status).toBe('REVOKED');
+    });
+  });
+
+  describe('Policy evaluation', () => {
+    it('should enforce deny precedence over allow', async () => {
+      const resource = await prisma.resource.create({
+        data: {
+          siteId: testSite.id,
+          name: `deny-resource-${Date.now()}`,
+          address: '10.55.0.0/24',
+          resourceType: 'network',
+        },
+      });
+
+      await prisma.policy.create({
+        data: {
+          siteId: testSite.id,
+          name: `allow-policy-${Date.now()}`,
+          effect: 'ALLOW',
+          userEmails: [testUser.email],
+          resourceIds: [resource.id],
+          priority: 100,
+          enabled: true,
+          resources: {
+            connect: [{ id: resource.id }],
+          },
+        },
+      });
+
+      await prisma.policy.create({
+        data: {
+          siteId: testSite.id,
+          name: `deny-policy-${Date.now()}`,
+          effect: 'DENY',
+          userEmails: [testUser.email],
+          resourceIds: [resource.id],
+          priority: 200,
+          enabled: true,
+          resources: {
+            connect: [{ id: resource.id }],
+          },
+        },
+      });
+
+      const registerRes = await request(app)
+        .post('/api/devices/register')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({
+          publicKey: wgKey('H'),
+          siteId: testSite.id,
+          name: `deny-device-${Date.now()}`,
+        });
+
+      const deviceId = registerRes.body.data.id;
+      const configRes = await request(app)
+        .get(`/api/devices/config/${deviceId}`)
+        .set('Authorization', `Bearer ${accessToken}`);
+
+      expect(configRes.status).toBe(200);
+      expect(configRes.body.data.gateway.publicKey).toBe(testGateway.publicKey);
+      expect(configRes.body.data.allowedIps).not.toContain(resource.address);
     });
   });
 });

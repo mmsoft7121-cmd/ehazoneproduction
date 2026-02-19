@@ -7,7 +7,7 @@ on:
     branches: [ main, master ]
 
 jobs:
-  test:
+  frontend:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -29,5 +29,63 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-report
+          name: frontend-coverage-report
           path: coverage
+
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: ehazone
+          POSTGRES_PASSWORD: ehazone
+          POSTGRES_DB: ehazone_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ehazone -d ehazone_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ehazone:ehazone@127.0.0.1:5432/ehazone_test?schema=public
+      JWT_SECRET: test-jwt-secret
+      JWT_REFRESH_SECRET: test-refresh-secret
+      GATEWAY_API_TOKEN: test-gateway-token
+      GATEWAY_JWT_SECRET: test-gateway-jwt-secret
+      BOOTSTRAP_TOKEN: test-bootstrap-token
+      CORS_ORIGIN: http://localhost:3000
+      NODE_ENV: test
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Use Node.js 18
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install backend dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Validate Prisma schema
+        run: npx prisma validate
+
+      - name: Apply database migrations
+        run: npx prisma migrate deploy
+
+      - name: Build backend
+        run: npm run build
+
+      - name: Run backend tests
+        run: npm run test:ci

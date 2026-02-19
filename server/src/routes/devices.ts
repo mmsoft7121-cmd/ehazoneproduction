@@ -2,7 +2,6 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { DeviceService } from '../services/DeviceService.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { validate, DeviceRegisterSchema } from '../utils/validation.js';
-import { logger } from '../logger.js';
 
 export const createDeviceRoutes = (deviceService: DeviceService) => {
   const router = Router();
